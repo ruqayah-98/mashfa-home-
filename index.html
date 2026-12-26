@@ -161,13 +161,18 @@ const ERR = {
   'User already registered': 'هذا الإيميل مسجل، سجّل دخول'
 };
 const LIVE = ['consult', 'order', 'mine', 'work'];
-let me = null, doctor = null, provider = null, view = 'home', arg = null, channel = null, toastTimer, drawing = 0, recovering = false;
+let me = null, doctor = null, provider = null, view = 'home', arg = null, channel = null, toastTimer, drawing = 0, recovering = false, cities = [];
 
 function toast(m) { $('#toast').textContent = m; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').textContent = '', 4000); }
 async function run(query) { const { data, error } = await query; if (error) throw error; return data; }
 function fail(e) { console.error(e); toast(ERR[e?.message] || 'صار خطأ، حاول مرة ثانية'); }
 const btn = (text, act, val = '', cls = '') => `<button type="button" class="${cls}" data-act="${act}" data-val="${esc(val)}">${text}</button>`;
 const card = h => `<div class="card">${h}</div>`;
+const cityName = id => cities.find(c => c.id === id)?.name_ar || '';
+const cityOptions = id => cities.filter(c => c.active || c.id === id).map(c => `<option value="${c.id}" ${c.id === id ? 'selected' : ''}>${esc(c.name_ar)}</option>`).join('');
+// the patient may live outside the listed cities, a provider may not
+const cityField = id => `<label>المدينة<select name="city_id" required><option value="">اختار المدينة</option>${cityOptions(id)}</select></label>`;
+const myCityField = () => `<label>مدينتك<select data-change="city"><option value="">${me.city_id ? 'مدينتي مو بالقائمة' : 'اختار مدينتك'}</option>${cityOptions(me.city_id)}</select></label>`;
 const empty = t => `<p class="mu">${t}</p>`;
 
 function phase(c) {
@@ -197,19 +202,21 @@ const screens = {
     return `<h2>قبل ما تبدي</h2><form class="card" data-form="consent">
       <p>هذه نسخة تجريبية. اسمك وحجوزاتك ورسائلك تنحفظ بقاعدة بيانات التطبيق. الرسائل والوصفات يشوفها الطرفان، والإدارة تشوف الحجوزات.</p>
       <label>الاسم الكامل<input name="name" maxlength="120" value="${esc(me.full_name)}" required></label>
+      <label>مدينتك<select name="city" required><option value="">اختار مدينتك</option>${cityOptions(me.city_id)}<option value="other">مدينتي مو بالقائمة</option></select></label>
+      <p class="mu">التمريض والتحاليل المنزلية تطلع لك من مدينتك فقط.</p>
       <label class="check"><input type="checkbox" required><span>أوافق، وما راح أدخل معلومات طبية حقيقية خلال التجربة</span></label>
       <button class="p">متابعة</button></form>`;
   },
   async doctors() {
     const [specs, docs] = await Promise.all([
       run(db.from('specialties').select('id,name_ar').eq('active', true).order('id')),
-      run(db.from('doctors').select('id,display_name,price_iqd,bio,is_online,specialty_id,specialties(name_ar)').eq('is_verified', true).order('is_online', { ascending: false }))
+      run(db.from('doctors').select('id,display_name,price_iqd,bio,is_online,specialty_id,city_id,specialties(name_ar)').eq('is_verified', true).order('is_online', { ascending: false }))
     ]);
     const list = docs.filter(d => d.id !== me.id && (!arg || d.specialty_id === +arg));
     return `<h2>الاستشارة الطبية</h2>${SOS}<label>التخصص<select data-change="specialty"><option value="">كل التخصصات</option>
       ${specs.map(s => `<option value="${s.id}" ${s.id === +arg ? 'selected' : ''}>${esc(s.name_ar)}</option>`).join('')}</select></label><p></p>
       ${list.map(d => card(`<div class="row"><h3>${esc(d.display_name)}</h3><span class="tag">${d.is_online ? '● متاح الآن' : 'بالحجز'}</span></div>
-        <div class="mu">${esc(d.specialties?.name_ar)} • ${iqd(d.price_iqd)} • 45 دقيقة</div>${d.bio ? `<p class="pre">${esc(d.bio)}</p>` : ''}
+        <div class="mu">${esc(d.specialties?.name_ar)}${d.city_id ? ' • ' + esc(cityName(d.city_id)) : ''} • ${iqd(d.price_iqd)} • 45 دقيقة</div>${d.bio ? `<p class="pre">${esc(d.bio)}</p>` : ''}
         <div class="acts">${btn('احجز', 'book', d.id, 'p')}</div>`)).join('') || empty('ماكو أطباء معتمدين بهذا التخصص حالياً.')}`;
   },
   async book() {
@@ -221,7 +228,7 @@ const screens = {
       <label>لمنو؟<select name="who"><option value="">أنا</option>${fam.map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join('')}</select></label>
       <label>النوع<select name="kind" data-change="kind">${d.is_online ? '<option value="now">محادثة الآن</option>' : ''}<option value="chat">محادثة بموعد</option>${d.clinic_address ? '<option value="clinic">موعد بالعيادة</option>' : ''}</select></label>
       <label id="at" ${d.is_online ? 'hidden' : ''}>الموعد<input name="at" type="datetime-local" ${d.is_online ? '' : 'required'}></label>
-      ${d.clinic_address ? `<p class="mu">العيادة: ${esc(d.clinic_address)}</p>` : ''}
+      ${d.clinic_address ? `<p class="mu">العيادة: ${d.city_id ? esc(cityName(d.city_id)) + '، ' : ''}${esc(d.clinic_address)}</p>` : ''}
       <p><b>${iqd(d.price_iqd)}</b> <span class="mu">الدفع غير مفعّل بالتجربة</span></p><button class="p">تأكيد الحجز</button></form>`;
   },
   async consult() {
@@ -256,13 +263,13 @@ const screens = {
       run(db.from('family_members').select('id,name').order('id')),
       doctor ? [] : run(db.from('specialties').select('id,name_ar').eq('active', true).order('id'))
     ]);
-    return `<h2>حسابي</h2>${card(`<b>${esc(me.full_name)}</b><div class="acts">${btn('تسجيل خروج', 'logout', '', 'd')}</div>`)}
+    return `<h2>حسابي</h2>${card(`<b>${esc(me.full_name)}</b>${myCityField()}<div class="acts">${btn('تسجيل خروج', 'logout', '', 'd')}</div>`)}
       <h2>أفراد العائلة</h2>${fam.map(f => card(`<div class="row"><span>${esc(f.name)}</span>${btn('حذف', 'delfam', f.id, 'd')}</div>`)).join('')}
       <form class="card" data-form="family"><label>اسم فرد جديد<input name="name" maxlength="120" required></label><button>إضافة</button></form>
       <h2>${doctor ? 'بيانات الطبيب' : 'أنت طبيب؟'}</h2><form class="card" data-form="${doctor ? 'docedit' : 'apply'}">
       ${doctor ? `<b>${esc(doctor.display_name)}</b>` : `<label>الاسم الظاهر للمرضى<input name="display_name" minlength="2" maxlength="120" required></label>
       <label>التخصص<select name="specialty_id" required>${specs.map(s => `<option value="${s.id}">${esc(s.name_ar)}</option>`).join('')}</select></label>`}
-      <label>سعر الاستشارة (د.ع)<input name="price_iqd" type="number" min="1" max="100000000" value="${doctor?.price_iqd ?? 15000}" required></label>
+      ${cityField(doctor?.city_id)}<label>سعر الاستشارة (د.ع)<input name="price_iqd" type="number" min="1" max="100000000" value="${doctor?.price_iqd ?? 15000}" required></label>
       <label>نبذة<textarea name="bio" rows="2" maxlength="1000">${esc(doctor?.bio)}</textarea></label>
       <label>عنوان العيادة (اختياري)<input name="clinic_address" value="${esc(doctor?.clinic_address)}"></label>
       <button>${doctor ? 'حفظ' : 'إرسال الطلب للإدارة'}</button></form>`;
@@ -303,7 +310,7 @@ const acts = {
   online: async v => { await run(db.from('doctors').update({ is_online: !!v }).eq('id', me.id)); await loadMe(); await draw(); },
   delfam: async v => { await run(db.from('family_members').delete().eq('id', +v)); await draw(); }
 };
-const docFields = f => ({ price_iqd: +f.price_iqd, bio: f.bio.trim(), clinic_address: f.clinic_address.trim() || null });
+const docFields = f => ({ city_id: +f.city_id, price_iqd: +f.price_iqd, bio: f.bio.trim(), clinic_address: f.clinic_address.trim() || null });
 const forms = {
   login: async f => { await run(db.auth.signInWithPassword({ email: f.email.trim(), password: f.password })); },
   signup: async f => {
@@ -311,7 +318,7 @@ const forms = {
     if (!d.session) { toast('وصلتك رسالة على الإيميل، أكدها وارجع سجّل دخول'); await go('login'); }
   },
   consent: async f => {
-    await run(db.from('profiles').update({ full_name: f.name.trim(), privacy_accepted_at: new Date().toISOString() }).eq('id', me.id));
+    await run(db.from('profiles').update({ full_name: f.name.trim(), city_id: +f.city || null, privacy_accepted_at: new Date().toISOString() }).eq('id', me.id));
     await loadMe(); await go('home');
   },
   book: async f => {
@@ -334,6 +341,7 @@ async function loadMe() {
   const { data: { session } } = await db.auth.getSession();
   if (!session) { me = doctor = provider = null; return; }
   me = await run(db.from('profiles').select('*').eq('id', session.user.id).single());
+  cities = await run(db.from('cities').select('*').order('id'));
   [doctor, provider] = await Promise.all(['doctors', 'providers'].map(t => run(db.from(t).select('*').eq('id', me.id).maybeSingle())));
 }
 async function go(v, a = null) { view = v; arg = a; listen(); await draw(true); scrollTo(0, 0); }
@@ -398,7 +406,12 @@ document.addEventListener('submit', async e => {
   b.disabled = true;
   try { await forms[el.dataset.form](Object.fromEntries(new FormData(el)), el); } catch (err) { fail(err); } finally { b.disabled = false; }
 });
-document.addEventListener('change', e => {
+document.addEventListener('change', async e => {
+  if (e.target.dataset.change === 'city') {
+    e.target.disabled = true;
+    try { await run(db.from('profiles').update({ city_id: +e.target.value || null }).eq('id', me.id)); await loadMe(); toast('تغيّرت مدينتك'); } catch (err) { fail(err); }
+    await draw(true);
+  }
   if (e.target.dataset.change === 'specialty') go('doctors', e.target.value || null);
   if (e.target.dataset.change === 'kind') { const now = e.target.value === 'now'; $('#at').hidden = now; $('#at input').required = !now; }
 });
@@ -417,7 +430,7 @@ document.addEventListener('DOMContentLoaded', () => db.auth.onAuthStateChange((e
 <script>'use strict';
 // Pharmacies, labs, nursing, pharmacist questions, support, medical record and admin. Extends screens, acts and forms from app.js.
 const KIND = { pharmacy: 'طلب صيدلية', rx: 'علاج بوصفة', lab: 'تحليل منزلي', nurse: 'تمريض منزلي', pharm_consult: 'استشارة صيدلانية', doctor: 'طبيب' };
-const ORDER = 'id,patient_id,provider_id,kind,patient_name,address,phone,note,scheduled_at,step,cancelled,price_iqd,price_approved_at,pay_method,prescription_id,result_path,created_at';
+const ORDER = 'id,patient_id,provider_id,kind,patient_name,address,phone,note,scheduled_at,step,cancelled,price_iqd,price_approved_at,pay_method,prescription_id,result_path,city_id,created_at';
 const PROVIDER = { pharmacy: 'صيدلية', lab: 'مختبر', nurse: 'ممرض/ة' };
 const DELIVERY = ['طلب جديد', 'قيد التجهيز', 'خرج للتوصيل', 'تم التسليم'];
 const STEPS = {
@@ -431,6 +444,7 @@ const NEXT = {
   lab: ['تعيين ساحب العينة', 'انطلق', 'تم سحب العينة'], nurse: ['قبول', 'انطلقت', 'وصلت وبدأت', 'أنهيت الخدمة'], pharm_consult: ['قبول', 'إنهاء الاستشارة']
 };
 Object.assign(ERR, {
+  wrong_city: 'هذه الخدمة تنطلب من مقدم خدمة بنفس مدينتك فقط',
   provider_unavailable: 'مقدم الخدمة غير متاح هسه', address_required: 'اكتب العنوان ورقم الموبايل كاملين', items_unavailable: 'اختار خدمة أو منتج واحد على الأقل',
   already_sent: 'هذه الوصفة مرسلة لصيدلية من قبل', cannot_price: 'ما يمكن تغيير السعر هسه', price_changed: 'السعر تغيّر، راجعه مرة ثانية',
   cannot_advance: 'الحالة تغيّرت، حدّث الصفحة', result_required: 'لازم ترفع ملف النتيجة'
@@ -442,8 +456,15 @@ const orderItem = (o, title) => card(`<div class="row"><h3>${esc(title)}</h3><sp
   <div class="mu">${KIND[o.kind]} • #${o.id} • ${when(o.scheduled_at || o.created_at)} • ${money(o.price_iqd)}</div><div class="acts">${btn('فتح', 'openorder', o.id)}</div>`);
 const family = () => run(db.from('family_members').select('id,name').order('id'));
 const whoField = fam => `<label>لمنو؟<select name="who"><option value="">أنا</option>${fam.map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join('')}</select></label>`;
-const contactFields = '<label>العنوان<input name="address" minlength="3" maxlength="500" autocomplete="street-address" required></label><label>رقم الموبايل<input name="phone" type="tel" minlength="7" maxlength="30" autocomplete="tel" required></label>';
-const providersOf = kind => run(db.from('providers').select('*').eq('kind', kind).eq('is_verified', true).order('is_online', { ascending: false }));
+const contactFields = () => `${me.city_id ? `<p class="mu">مدينتك: ${esc(cityName(me.city_id))} (تتغيّر من حسابي)</p>` : ''}<label>${me.city_id ? 'العنوان' : 'العنوان ويه اسم المدينة'}<input name="address" minlength="3" maxlength="500" autocomplete="street-address" required></label><label>رقم الموبايل<input name="phone" type="tel" minlength="7" maxlength="30" autocomplete="tel" required></label>`;
+const LOCAL = ['lab', 'nurse']; // home visits: the database also refuses these across cities
+const providersOf = async kind => {
+  let q = db.from('providers').select('*').eq('kind', kind).eq('is_verified', true);
+  if (LOCAL.includes(kind)) { if (!me.city_id) return []; q = q.eq('city_id', me.city_id); }
+  const list = await run(q.order('is_online', { ascending: false })), far = p => me.city_id && p.city_id !== me.city_id ? 1 : 0;
+  return list.sort((a, b) => b.is_online - a.is_online || far(a) - far(b)); // open first, then the patient's own city
+};
+const place = p => `${esc(cityName(p.city_id))}، ${esc(p.area)}${me.city_id && p.city_id !== me.city_id ? ' (خارج مدينتك)' : ''}`;
 
 Object.assign(screens, {
   async home() {
@@ -457,7 +478,7 @@ Object.assign(screens, {
   async pharmacists() {
     const list = (await providersOf('pharmacy')).filter(p => p.consult_price_iqd && p.id !== me.id);
     return `<h2>استشارة صيدلانية</h2>${SOS}${list.map(p => card(`<div class="row"><h3>${esc(p.display_name)}</h3><span class="tag">${p.is_online ? '● متاح الآن' : 'غير متاح'}</span></div>
-      <div class="mu">${esc(p.area)} • ${iqd(p.consult_price_iqd)}</div>${p.is_online ? `<div class="acts">${btn('اسأل الصيدلاني', 'ask', p.id, 'p')}</div>` : ''}`)).join('') || empty('ماكو صيدلاني متاح للاستشارة حالياً.')}`;
+      <div class="mu">${place(p)} • ${iqd(p.consult_price_iqd)}</div>${p.is_online ? `<div class="acts">${btn('اسأل الصيدلاني', 'ask', p.id, 'p')}</div>` : ''}`)).join('') || empty('ماكو صيدلاني متاح للاستشارة حالياً.')}`;
   },
   async ask() {
     const [p, fam] = await Promise.all([run(db.from('providers').select('*').eq('id', arg).single()), family()]);
@@ -470,7 +491,7 @@ Object.assign(screens, {
       ${items.map(i => `<label class="row item"><span>${esc(i.name)}<br><span class="mu">${iqd(i.price_iqd)}${i.hourly ? ' بالساعة' : ''}</span></span>
         <input class="qty" type="number" min="0" max="100" value="0" name="q${i.id}" data-price="${i.price_iqd}" aria-label="${esc(i.name)}: ${i.hourly ? 'عدد الساعات' : 'العدد'}"></label>`).join('')}
       <p><b>المجموع: <span id="total">${iqd(0)}</span></b> <span class="mu">الدفع نقداً عند الاستلام</span></p>
-      ${whoField(fam)}${contactFields}${p.kind === 'pharmacy' ? '' : '<label>الموعد<input name="at" type="datetime-local" required></label>'}
+      ${whoField(fam)}${contactFields()}${p.kind === 'pharmacy' ? '' : '<label>الموعد<input name="at" type="datetime-local" required></label>'}
       <label>ملاحظات (اختياري)<input name="note" maxlength="1000"></label><button class="p">إرسال الطلب</button></form>` : empty('ما مضاف شي بالقائمة بعد.')}`;
   },
   async order() {
@@ -491,7 +512,7 @@ Object.assign(screens, {
       <div class="mu">${mine ? '' : esc(o.providers?.display_name) + ' • '}المريض: ${esc(o.patient_name)}</div>
       ${items.map(i => `<div>${esc(i.name)} × ${i.qty}${i.hourly ? ' ساعة' : ''} <span class="mu">${iqd(i.price_iqd * i.qty)}</span></div>`).join('')}
       <p><b>${money(o.price_iqd)}</b> <span class="mu">${o.pay_method === 'cash' ? 'نقداً' : 'الدفع غير مفعّل بالتجربة'}</span></p>
-      ${o.scheduled_at ? `<div class="mu">الموعد: ${when(o.scheduled_at)}</div>` : ''}${o.address ? `<div class="mu">العنوان: ${esc(o.address)}</div>` : ''}
+      ${o.scheduled_at ? `<div class="mu">الموعد: ${when(o.scheduled_at)}</div>` : ''}${o.address ? `<div class="mu">العنوان: ${o.city_id ? esc(cityName(o.city_id)) + '، ' : ''}${esc(o.address)}</div>` : ''}
       ${o.phone ? `<div class="mu">الموبايل: <bdi>${esc(o.phone)}</bdi></div>` : ''}${o.note ? `<div class="mu pre">ملاحظات: ${esc(o.note)}</div>` : ''}
       ${a.length ? `<div class="acts">${a.join('')}</div>` : ''}`)}
       ${o.cancelled ? '' : card(STEPS[o.kind].map((s, i) => `<div class="${i <= o.step ? '' : 'mu'}">${i <= o.step ? '●' : '○'} ${s}</div>`).join(''))}
@@ -537,8 +558,8 @@ Object.assign(screens, {
   },
   async sendrx() {
     const list = (await providersOf('pharmacy')).filter(p => p.is_online && p.id !== me.id);
-    return `${btn('رجوع', 'go', 'record')}<h2>إرسال الوصفة لصيدلية</h2>${list.length ? `<form class="card" data-form="sendrx"><label>الصيدلية<select name="provider">${list.map(p => `<option value="${esc(p.id)}">${esc(p.display_name)} - ${esc(p.area)}</option>`).join('')}</select></label>
-      ${contactFields}<p class="mu">الصيدلية تشوف نص الوصفة وترسل السعر، وما يبدي التجهيز إلا بعد موافقتك. الدفع نقداً عند الاستلام.</p><button class="p">إرسال الوصفة</button></form>` : empty('ماكو صيدلية متاحة حالياً.')}`;
+    return `${btn('رجوع', 'go', 'record')}<h2>إرسال الوصفة لصيدلية</h2>${list.length ? `<form class="card" data-form="sendrx"><label>الصيدلية<select name="provider">${list.map(p => `<option value="${esc(p.id)}">${esc(p.display_name)} - ${place(p)}</option>`).join('')}</select></label>
+      ${contactFields()}<p class="mu">الصيدلية تشوف نص الوصفة وترسل السعر، وما يبدي التجهيز إلا بعد موافقتك. الدفع نقداً عند الاستلام.</p><button class="p">إرسال الوصفة</button></form>` : empty('ماكو صيدلية متاحة حالياً.')}`;
   },
   async guide() {
     return `<h2>أي تخصص أحتاج؟</h2>${SOS}<form class="card" data-form="guide"><p class="mu">يقترح التخصص حسب الكلمات اللي تكتبها. هذا مو تشخيص ولا ذكاء اصطناعي، وما ينحفظ اللي تكتبه.</p>
@@ -552,9 +573,11 @@ Object.assign(screens, {
 });
 
 async function providerList(kind, title, intro) {
-  const list = (await providersOf(kind)).filter(p => p.id !== me.id);
-  return `<h2>${title}</h2>${intro}${list.map(p => card(`<div class="row"><h3>${esc(p.display_name)}</h3><span class="tag">${p.is_online ? '● متاح' : 'غير متاح'}</span></div><div class="mu">${esc(p.area)}</div>
-    ${p.bio ? `<p class="pre">${esc(p.bio)}</p>` : ''}${p.is_online ? `<div class="acts">${btn('اختيار', 'shop', p.id, 'p')}</div>` : ''}`)).join('') || empty('ماكو أحد معتمد بهذه الخدمة حالياً.')}`;
+  const list = (await providersOf(kind)).filter(p => p.id !== me.id), local = LOCAL.includes(kind);
+  if (local) intro += myCityField() + '<p class="mu">تطلع لك الخدمات المتوفرة بمدينتك فقط.</p>';
+  if (local && !me.city_id) return `<h2>${title}</h2>${intro}${empty(`اختار مدينتك حتى تشوف المتوفرين. الخدمة حالياً بـ: ${cities.filter(c => c.active).map(c => esc(c.name_ar)).join('، ')}.`)}`;
+  return `<h2>${title}</h2>${intro}${list.map(p => card(`<div class="row"><h3>${esc(p.display_name)}</h3><span class="tag">${p.is_online ? '● متاح' : 'غير متاح'}</span></div><div class="mu">${place(p)}</div>
+    ${p.bio ? `<p class="pre">${esc(p.bio)}</p>` : ''}${p.is_online ? `<div class="acts">${btn('اختيار', 'shop', p.id, 'p')}</div>` : ''}`)).join('') || empty(local ? `ماكو أحد معتمد بهذه الخدمة بـ${esc(cityName(me.city_id))} حالياً.` : 'ماكو أحد معتمد بهذه الخدمة حالياً.')}`;
 }
 
 // ---------- account: provider part ----------
@@ -564,7 +587,8 @@ screens.account = async () => {
   return base + `<h2>${p ? 'بيانات ' + PROVIDER[p.kind] : 'صيدلية أو مختبر أو تمريض؟'}</h2><form class="card" data-form="${p ? 'provedit' : 'provapply'}">
     ${p ? `<b>${esc(p.display_name)}</b>` : `<label>النوع<select name="kind">${Object.entries(PROVIDER).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
     <label>الاسم الظاهر للمرضى<input name="display_name" minlength="2" maxlength="120" required></label>`}
-    <label>المدينة والمنطقة<input name="area" minlength="2" maxlength="200" value="${esc(p?.area)}" required></label>
+    ${cityField(p?.city_id)}${p && !LOCAL.includes(p.kind) ? '' : '<p class="mu">التمريض والتحاليل يطلعون لمرضى نفس المدينة فقط.</p>'}
+    <label>المنطقة<input name="area" minlength="2" maxlength="200" value="${esc(p?.area)}" required></label>
     <label>نبذة (اختياري)<textarea name="bio" rows="2" maxlength="1000">${esc(p?.bio)}</textarea></label>
     ${!p || p.kind === 'pharmacy' ? `<label>سعر الاستشارة الصيدلانية (للصيدلية فقط، اختياري)<input name="consult" type="number" min="1" max="100000000" value="${p?.consult_price_iqd || ''}"></label>` : ''}
     <button>${p ? 'حفظ' : 'إرسال الطلب للإدارة'}</button></form>`;
@@ -573,11 +597,11 @@ screens.account = async () => {
 // ---------- admin ----------
 const doctorAdmin = screens.admin;
 screens.admin = async () => {
-  const tab = arg || 'people', tabs = [['people', 'المقدمون'], ['orders', 'الطلبات'], ['money', 'المالية'], ['tickets', 'الشكاوى'], ['specs', 'التخصصات']];
+  const tab = arg || 'people', tabs = [['people', 'المقدمون'], ['orders', 'الطلبات'], ['money', 'المالية'], ['tickets', 'الشكاوى'], ['specs', 'التخصصات'], ['cities', 'المدن']];
   let h = '';
   if (tab === 'people') {
     const list = await run(db.from('providers').select('*').order('is_verified').order('created_at'));
-    h = await doctorAdmin('doctors') + `<h2>الصيدليات والمختبرات والتمريض</h2>${list.map(p => card(`<div class="row"><h3>${esc(p.display_name)}</h3><span class="tag">${p.is_verified ? 'معتمد' : 'بانتظار الموافقة'}</span></div><div class="mu">${PROVIDER[p.kind]} • ${esc(p.area)}</div>
+    h = await doctorAdmin('doctors') + `<h2>الصيدليات والمختبرات والتمريض</h2>${list.map(p => card(`<div class="row"><h3>${esc(p.display_name)}</h3><span class="tag">${p.is_verified ? 'معتمد' : 'بانتظار الموافقة'}</span></div><div class="mu">${PROVIDER[p.kind]} • ${esc(cityName(p.city_id))}، ${esc(p.area)}</div>
       <div class="acts">${p.is_verified ? btn('إيقاف', 'provunverify', p.id, 'd') : btn('اعتماد', 'provverify', p.id, 'p')}</div>`)).join('') || empty('ماكو طلبات.')}`;
   }
   if (tab === 'orders') {
@@ -602,6 +626,10 @@ screens.admin = async () => {
     h = `<h2>التخصصات</h2><form class="card" data-form="addspec"><label>تخصص جديد<input name="name" maxlength="100" required></label><button>إضافة</button></form>
       ${list.map(s => card(`<div class="row"><span>${esc(s.name_ar)}</span>${btn(s.active ? 'إخفاء' : 'إظهار', s.active ? 'hidespec' : 'showspec', s.id)}</div>`)).join('')}`;
   }
+  if (tab === 'cities') {
+    h = `<h2>المدن</h2><p class="mu">المدينة المخفية ما تطلع بالاختيارات الجديدة، واللي مختاريها من قبل يبقون عليها.</p><form class="card" data-form="addcity"><label>مدينة جديدة<input name="name" minlength="2" maxlength="100" required></label><button>إضافة</button></form>
+      ${cities.map(c => card(`<div class="row"><span>${esc(c.name_ar)}</span>${btn(c.active ? 'إخفاء' : 'إظهار', c.active ? 'hidecity' : 'showcity', c.id)}</div>`)).join('')}`;
+  }
   return `<div class="tabs">${tabs.map(([v, t]) => `<button type="button" data-act="admintab" data-val="${v}" ${v === tab ? 'aria-current="page"' : ''}>${t}</button>`).join('')}</div>${h}`;
 };
 
@@ -620,9 +648,11 @@ Object.assign(acts, {
   provverify: async v => { await rpc('set_provider_verified', { p_provider: v, p_verified: true }); await draw(); },
   provunverify: async v => { if (confirm('توقف مقدم الخدمة؟')) { await rpc('set_provider_verified', { p_provider: v, p_verified: false }); await draw(); } },
   hidespec: async v => { await run(db.from('specialties').update({ active: false }).eq('id', +v)); await draw(); },
-  showspec: async v => { await run(db.from('specialties').update({ active: true }).eq('id', +v)); await draw(); }
+  showspec: async v => { await run(db.from('specialties').update({ active: true }).eq('id', +v)); await draw(); },
+  hidecity: async v => { await run(db.from('cities').update({ active: false }).eq('id', +v)); await loadMe(); await draw(); },
+  showcity: async v => { await run(db.from('cities').update({ active: true }).eq('id', +v)); await loadMe(); await draw(); }
 });
-const provFields = f => ({ area: f.area.trim(), bio: f.bio.trim() });
+const provFields = f => ({ city_id: +f.city_id, area: f.area.trim(), bio: f.bio.trim() });
 Object.assign(forms, {
   order: async f => {
     const items = Object.entries(f).filter(([k, v]) => /^q\d+$/.test(k) && +v > 0).map(([k, v]) => ({ id: +k.slice(1), qty: +v }));
@@ -649,6 +679,7 @@ Object.assign(forms, {
   ticket: async (f, el) => { await run(db.from('tickets').insert({ body: f.body.trim() })); el.reset(); await draw(true); toast('وصلت للإدارة'); },
   reply: async f => { await run(db.from('tickets').update({ reply: f.reply.trim() }).eq('id', +f.id)); await draw(true); },
   commission: async f => { await run(db.from('settings').update({ commission_pct: +f.pct }).eq('id', true)); await draw(true); toast('انحفظ'); },
+  addcity: async f => { await run(db.from('cities').insert({ name_ar: f.name.trim() })); await loadMe(); await draw(true); },
   addspec: async f => { await run(db.from('specialties').insert({ name_ar: f.name.trim() })); await draw(true); },
   guide: async f => {
     if (URGENT.test(f.q)) { $('#ans').innerHTML = '<div class="sos"><b>هذا ممكن يكون طارئ. اتصل بالإسعاف 122 أو روح لأقرب طوارئ هسه، ولا تبقى وحدك.</b></div>'; return; }
