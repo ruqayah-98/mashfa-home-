@@ -173,6 +173,8 @@ const ERR = {
   doctor_unavailable: 'هذا الطبيب غير متاح', doctor_offline: 'الطبيب مو متصل هسه، احجز موعد', time_in_past: 'اختار وقت بالمستقبل',
   cannot_accept: 'ما يمكن قبول الطلب، يمكن انتهت المهلة', cannot_start: 'تگدر تبدي قبل الموعد بـ 10 دقائق', cannot_finish: 'ما يمكن إنهاء الاستشارة هسه',
   cannot_cancel: 'ما يمكن الإلغاء بعد قبول الطبيب', cannot_reassign: 'ما يمكن التحويل هسه', no_other_doctor: 'ماكو طبيب ثاني متاح بنفس التخصص',
+  already_applied: 'عندك طلب قيد المراجعة', already_member: 'حسابك معتمد من قبل', city_required: 'اختار المدينة', cv_required: 'ارفع السيرة الذاتية', licence_required: 'اكتب رقم الإجازة', photo_required: 'ارفع الصورة',
+  other_kind: 'حسابك مسجل بنوع ثاني وعنده طلبات. قدّم بحساب جديد', already_reviewed: 'هذا الطلب انراجع من قبل', prepared_unavailable: 'هذه الصفحة الجاهزة مستخدمة من قبل',
   bad_photo: 'ما گدرنا نقرا الصورة، جرّب صورة ثانية',
   cannot_prescribe: 'ما يمكن إصدار وصفة هسه', cannot_rate: 'ما يمكن التقييم هسه',
   'Invalid login credentials': 'الإيميل أو كلمة المرور غلط', 'Email not confirmed': 'لازم تأكد إيميلك من الرسالة أولاً',
@@ -191,7 +193,7 @@ const cityOptions = id => cities.filter(c => c.active || c.id === id).map(c => `
 // the patient may live outside the listed cities, a provider may not
 const cityField = id => `<label>المدينة<select name="city_id" required><option value="">اختار المدينة</option>${cityOptions(id)}</select></label>`;
 const myCityField = () => `<label>مدينتك<select data-change="city"><option value="">${me.city_id ? 'مدينتي مو بالقائمة' : 'اختار مدينتك'}</option>${cityOptions(me.city_id)}</select></label>`;
-const photoUrl = p => p.photo_path ? db.storage.from('photos').getPublicUrl(p.photo_path).data.publicUrl : '';
+const photoUrl = p => p.photo_path?.startsWith('site/') ? 'labs/' + p.photo_path.slice(5) : p.photo_path ? db.storage.from('photos').getPublicUrl(p.photo_path).data.publicUrl : '';
 const avatar = (p, name = 'account') => p.photo_path ? `<img class="ph" src="${esc(photoUrl(p))}" alt="صورة ${esc(p.display_name)}" loading="lazy">` : `<span class="ph">${icon(name)}</span>`;
 const stars = d => d.rating_count ? `<span class="stars">★ ${Number(d.rating_avg).toFixed(1)}</span> <span class="mu">(${d.rating_count} تقييم)</span>` : '<span class="mu">بعد ما عنده تقييم</span>';
 const doctorHead = d => `<div class="who">${avatar(d)}<div><h3>${esc(d.display_name)}</h3><div>${esc(d.specialties?.name_ar)}</div>
@@ -293,30 +295,24 @@ const screens = {
       ${open ? '<form data-form="msg"><label>رسالتك<textarea name="body" rows="2" maxlength="4000" required></textarea></label><button class="p">إرسال</button></form>' : empty(p === 'completed' || p === 'cancelled' ? 'المحادثة مغلقة.' : 'تنفتح المحادثة من تبدي الاستشارة.')}`}`;
   },
   async account() {
-    const [fam, specs] = await Promise.all([
-      run(db.from('family_members').select('id,name').order('id')),
-      doctor ? [] : run(db.from('specialties').select('id,name_ar').eq('active', true).order('id'))
-    ]);
+    const fam = await run(db.from('family_members').select('id,name').order('id'));
     return `<h2>حسابي</h2>${card(`<b>${esc(me.full_name)}</b>${myCityField()}<div class="acts">${btn('تسجيل خروج', 'logout', '', 'd')}</div>`)}
       <h2>أفراد العائلة</h2>${fam.map(f => card(`<div class="row"><span>${esc(f.name)}</span>${btn('حذف', 'delfam', f.id, 'd')}</div>`)).join('')}
       <form class="card" data-form="family"><label>اسم فرد جديد<input name="name" maxlength="120" required></label><button>إضافة</button></form>
       ${doctor || provider ? `<h2>صورتي</h2><form class="card" data-form="photo"><div class="who">${avatar(doctor || provider)}<div class="mu">تطلع للمرضى ويه اسمك</div></div>${photoField(true, 'صورة جديدة')}<button>حفظ الصورة</button></form>` : ''}
-      <h2>${doctor ? 'بيانات الطبيب' : 'أنت طبيب؟'}</h2><form class="card" data-form="${doctor ? 'docedit' : 'apply'}">
-      ${doctor ? `<b>${esc(doctor.display_name)}</b>` : `<label>الاسم الظاهر للمرضى<input name="display_name" minlength="2" maxlength="120" required></label>
-      <label>التخصص<select name="specialty_id" required>${specs.map(s => `<option value="${s.id}">${esc(s.name_ar)}</option>`).join('')}</select></label>${photoField(true)}`}
-      <label>من وين متخرج<input name="graduated_from" maxlength="200" placeholder="مثال: كلية الطب، جامعة بغداد" value="${esc(doctor?.graduated_from)}" required></label>
-      ${cityField(doctor?.city_id)}<label>سعر الاستشارة (د.ع)<input name="price_iqd" type="number" min="1" max="100000000" value="${doctor?.price_iqd ?? 15000}" required></label>
-      <label>نبذة<textarea name="bio" rows="2" maxlength="1000">${esc(doctor?.bio)}</textarea></label>
-      <label>عنوان العيادة (اختياري)<input name="clinic_address" value="${esc(doctor?.clinic_address)}"></label>
-      <button>${doctor ? 'حفظ' : 'إرسال الطلب للإدارة'}</button></form>`;
+      ${!doctor ? '' : `<h2>بيانات الطبيب</h2><form class="card" data-form="docedit"><b>${esc(doctor.display_name)}</b>
+      <label>من وين متخرج<input name="graduated_from" maxlength="200" value="${esc(doctor.graduated_from)}" required></label>
+      ${cityField(doctor.city_id)}<label>سعر الاستشارة (د.ع)<input name="price_iqd" type="number" min="1" max="100000000" value="${doctor.price_iqd}" required></label>
+      <label>نبذة<textarea name="bio" rows="2" maxlength="1000">${esc(doctor.bio)}</textarea></label>
+      <label>عنوان العيادة (اختياري)<input name="clinic_address" value="${esc(doctor.clinic_address)}"></label><button>حفظ</button></form>`}`;
   },
-  async admin(part) {
+  async admin(part, waiting = new Set()) {
     const [docs, cons] = await Promise.all([
       run(db.from('doctors').select('id,display_name,price_iqd,is_verified,photo_path,graduated_from,rating_avg,rating_count,specialties(name_ar)').order('is_verified').order('created_at')),
       run(db.from('consultations').select('*,doctors(display_name)').order('created_at', { ascending: false }).limit(100))
     ]);
-    const doctorsHtml = `<h2>الأطباء</h2>${docs.map(d => card(`${doctorHead(d)}<p><span class="tag">${d.is_verified ? 'معتمد' : 'بانتظار الموافقة'}</span></p>
-      <div class="mu">${iqd(d.price_iqd)}</div><div class="acts">${d.is_verified ? btn('إيقاف', 'unverify', d.id, 'd') : btn('اعتماد', 'verify', d.id, 'p')}</div>`)).join('') || empty('ماكو طلبات أطباء.')}`;
+    const doctorsHtml = `<h2>الأطباء</h2>${docs.filter(d => !waiting.has(d.id)).map(d => card(`${doctorHead(d)}<p><span class="tag">${d.is_verified ? 'معتمد' : 'غير معتمد'}</span></p>
+      <div class="mu">${iqd(d.price_iqd)}</div><div class="acts">${d.is_verified ? btn('إيقاف', 'unverify', d.id, 'd') : btn('اعتماد', 'verify', d.id, 'p')}</div>`)).join('') || empty('ماكو أطباء بعد.')}`;
     const consHtml = `<h2>الاستشارات</h2>${cons.map(c => card(`<div class="row"><b>#${c.id} ${esc(c.doctors?.display_name)}</b><span class="tag">${PHASE[phase(c)]}</span></div>
       <div class="mu">${esc(c.patient_name)} • ${iqd(c.price_iqd)}</div>${['waiting', 'late', 'confirmed', 'active', 'followup'].includes(phase(c)) ? `<div class="acts">${btn('إلغاء', 'cancel', c.id, 'd')}</div>` : ''}`)).join('') || empty('ماكو استشارات.')}`;
     return part === 'doctors' ? doctorsHtml : consHtml;
@@ -324,7 +320,7 @@ const screens = {
 };
 async function doctorWork() {
     const list = await run(db.from('consultations').select('*').eq('doctor_id', me.id).order('created_at', { ascending: false }).limit(100));
-    return `<h2>طلبات المرضى</h2>${doctor.is_verified ? card(`<div class="row"><b>${doctor.is_online ? '● أنت متاح الآن' : 'أنت غير متاح'}</b>${btn(doctor.is_online ? 'إيقاف' : 'صير متاح', 'online', doctor.is_online ? '' : '1', 'p')}</div>`) : card('طلبك كطبيب بانتظار موافقة الإدارة.')}
+    return `<h2>طلبات المرضى</h2>${doctor.is_verified ? card(`<div class="row"><b>${doctor.is_online ? '● أنت متاح الآن' : 'أنت غير متاح'}</b>${btn(doctor.is_online ? 'إيقاف' : 'صير متاح', 'online', doctor.is_online ? '' : '1', 'p')}</div>`) : notApproved()}
       ${list.map(c => item(c, c.patient_name)).join('') || empty('ماكو طلبات حالياً.')}`;
   }
 const item = (c, title) => card(`<div class="row"><h3>${esc(title)}</h3><span class="tag">${PHASE[phase(c)]}</span></div>
@@ -365,15 +361,11 @@ const forms = {
   msg: async (f, el) => { await run(db.from('messages').insert({ consultation_id: arg, body: f.body.trim() })); el.reset(); await draw(); },
   rx: async (f, el) => { await rpc('issue_prescription', { p_id: arg, p_body: f.body.trim() }); el.reset(); await draw(); toast('انرسلت الوصفة للمريض'); },
   family: async (f, el) => { await run(db.from('family_members').insert({ name: f.name.trim() })); el.reset(); await draw(); },
-  apply: async (f, el) => {
-    await run(db.from('doctors').insert({ display_name: f.display_name.trim(), specialty_id: +f.specialty_id, photo_path: await uploadPhoto(f.photo), ...docFields(f) }));
-    el.reset(); await loadMe(); await go('work');
-  },
   photo: async f => {
     const photo_path = await uploadPhoto(f.photo), old = (doctor || provider).photo_path;
     if (doctor) await run(db.from('doctors').update({ photo_path }).eq('id', me.id));
     if (provider) await run(db.from('providers').update({ photo_path }).eq('id', me.id));
-    if (old) await db.storage.from('photos').remove([old]);
+    if (old && !old.startsWith('site/')) await db.storage.from('photos').remove([old]);
     await loadMe(); await draw(true); toast('انحفظت الصورة');
   },
   docedit: async (f, el) => { await run(db.from('doctors').update(docFields(f)).eq('id', me.id)); await loadMe(); el.reset(); await draw(); toast('انحفظ'); }
@@ -589,7 +581,7 @@ Object.assign(screens, {
         run(db.from('orders').select(ORDER).eq('provider_id', me.id).order('created_at', { ascending: false }).limit(100)),
         run(db.from('items').select('*').eq('provider_id', me.id).order('id'))
       ]);
-      h += `<h2>${esc(provider.display_name)}</h2>${provider.is_verified ? card(`<div class="row"><b>${provider.is_online ? '● تستقبل طلبات' : 'ما تستقبل طلبات'}</b>${btn(provider.is_online ? 'إيقاف' : 'استقبل طلبات', 'provonline', provider.is_online ? '' : '1', 'p')}</div>`) : card('طلبك بانتظار موافقة الإدارة.')}
+      h += `<h2>${esc(provider.display_name)}</h2>${provider.is_verified ? card(`<div class="row"><b>${provider.is_online ? '● تستقبل طلبات' : 'ما تستقبل طلبات'}</b>${btn(provider.is_online ? 'إيقاف' : 'استقبل طلبات', 'provonline', provider.is_online ? '' : '1', 'p')}</div>`) : notApproved()}
         <h2>الطلبات</h2>${ords.map(o => orderItem(o, o.patient_name)).join('') || empty('ماكو طلبات حالياً.')}
         ${provider.kind === 'lab' ? `<h2>تحاليل المختبر</h2>${card(`<div class="row"><span>${items.filter(i => i.active).length ? `مأشّر ${items.filter(i => i.active).length} تحليل` : 'بعد ما أشّرت أي تحليل'}</span>${btn('اختيار التحاليل والأسعار', 'go', 'mytests', 'p')}</div>`)}` : `<h2>قائمتي وأسعاري</h2>${provider.kind === 'pharmacy' ? '<p class="mu">أضف منتجات ما تحتاج وصفة فقط.</p>' : ''}
         ${items.map(i => card(`<div class="row"><span>${esc(i.name)}<br><span class="mu">${iqd(i.price_iqd)}${i.hourly ? ' بالساعة' : ''}${i.active ? '' : ' • مخفي'}</span></span>${btn(i.active ? 'إخفاء' : 'إظهار', i.active ? 'hideitem' : 'showitem', i.id)}</div>`)).join('')}
@@ -641,26 +633,29 @@ async function providerList(kind, title, intro) {
 const doctorAccount = screens.account;
 screens.account = async () => {
   const p = provider, base = await doctorAccount();
-  return base + `<h2>${p ? 'بيانات ' + PROVIDER[p.kind] : 'صيدلية أو مختبر أو تمريض؟'}</h2><form class="card" data-form="${p ? 'provedit' : 'provapply'}">
-    ${p ? `<b>${esc(p.display_name)}</b>` : `<label>النوع<select name="kind" data-change="provkind">${Object.entries(PROVIDER).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
-    <label>الاسم الظاهر للمرضى<input name="display_name" minlength="2" maxlength="120" required></label>${photoField(false, 'الصورة أو الشعار (للتمريض: صورتك الشخصية، مطلوبة)')}
-    <fieldset id="nursepart" hidden disabled><label>الجنس<select name="gender" required><option value="">اختار</option><option value="female">أنثى</option><option value="male">ذكر</option></select></label>${nurseFields()}</fieldset>`}
-    ${p?.kind === 'nurse' ? nurseFields(p) : ''}${cityField(p?.city_id)}${p && !LOCAL.includes(p.kind) ? '' : '<p class="mu">التمريض والتحاليل يطلعون لمرضى نفس المدينة فقط.</p>'}
-    <label>المنطقة<input name="area" minlength="2" maxlength="200" value="${esc(p?.area)}" required></label>
-    <label>نبذة (اختياري)<textarea name="bio" rows="2" maxlength="1000">${esc(p?.bio)}</textarea></label>
-    ${!p || p.kind === 'pharmacy' ? `<label>سعر الاستشارة الصيدلانية (للصيدلية فقط، اختياري)<input name="consult" type="number" min="1" max="100000000" value="${p?.consult_price_iqd || ''}"></label>` : ''}
-    <button>${p ? 'حفظ' : 'إرسال الطلب للإدارة'}</button></form>`;
+  if (!p) return base + (doctor ? '' : card(`<div class="row"><span><b>من الكادر الطبي؟</b><br><span class="mu">طبيب، تمريض، صيدلية أو مختبر</span></span>${btn('قدّم طلب انضمام', 'go', 'join')}</div>`));
+  return base + `<h2>بيانات ${PROVIDER[p.kind]}</h2><form class="card" data-form="provedit"><b>${esc(p.display_name)}</b>
+    ${p.kind === 'nurse' ? nurseFields(p) : ''}${cityField(p.city_id)}${LOCAL.includes(p.kind) ? '<p class="mu">التمريض والتحاليل يطلعون لمرضى نفس المدينة فقط.</p>' : ''}
+    <label>المنطقة<input name="area" minlength="2" maxlength="200" value="${esc(p.area)}" required></label>
+    <label>نبذة (اختياري)<textarea name="bio" rows="2" maxlength="1000">${esc(p.bio)}</textarea></label>
+    ${p.kind === 'pharmacy' ? `<label>سعر الاستشارة الصيدلانية (اختياري)<input name="consult" type="number" min="1" max="100000000" value="${p.consult_price_iqd || ''}"></label>` : ''}
+    <button>حفظ</button></form>`;
 };
 
 // ---------- admin ----------
 const doctorAdmin = screens.admin;
 screens.admin = async () => {
-  const tab = arg || 'people', tabs = [['people', 'المقدمون'], ['orders', 'الطلبات'], ['money', 'المالية'], ['tickets', 'الشكاوى'], ['specs', 'التخصصات'], ['tests', 'التحاليل'], ['cities', 'المدن']];
+  const tab = arg || 'cvs', tabs = [['cvs', 'طلبات الانضمام'], ['people', 'المقدمون'], ['orders', 'الطلبات'], ['money', 'المالية'], ['tickets', 'الشكاوى'], ['specs', 'التخصصات'], ['tests', 'التحاليل'], ['cities', 'المدن']];
   let h = '';
+  if (tab === 'cvs') h = await requests();
   if (tab === 'people') {
-    const list = await run(db.from('providers').select('*').order('is_verified').order('created_at'));
-    h = await doctorAdmin('doctors') + `<h2>الصيدليات والمختبرات والتمريض</h2>${list.map(p => card(`${providerHead(p)}<p><span class="tag">${p.is_verified ? 'معتمد' : 'بانتظار الموافقة'}</span> <span class="mu">${PROVIDER[p.kind]}</span></p>
-      <div class="acts">${p.is_verified ? btn('إيقاف', 'provunverify', p.id, 'd') : btn('اعتماد', 'provverify', p.id, 'p')}</div>`)).join('') || empty('ماكو طلبات.')}`;
+    // a request that is open or was rejected is handled in its own tab
+    const [all, apps] = await Promise.all([run(db.from('providers').select('*').order('is_verified').order('created_at')), run(db.from('applications').select('user_id,job,status').order('id'))]);
+    const last = {}; for (const a of apps) last[(a.job === 'doctor' ? 'd' : 'p') + a.user_id] = a.status;
+    const waiting = c => new Set(Object.keys(last).filter(k => k[0] === c && last[k] !== 'accepted').map(k => k.slice(1)));
+    const list = all.filter(p => !waiting('p').has(p.id));
+    h = await doctorAdmin('doctors', waiting('d')) + `<h2>الصيدليات والمختبرات والتمريض</h2>${list.map(p => card(`${providerHead(p)}<p><span class="tag">${p.is_verified ? 'معتمد' : 'غير معتمد'}</span> <span class="mu">${PROVIDER[p.kind]}</span></p>
+      <div class="acts">${p.is_verified ? btn('إيقاف', 'provunverify', p.id, 'd') : btn('اعتماد', 'provverify', p.id, 'p')}</div>`)).join('') || empty('ماكو أحد بعد.')}`;
   }
   if (tab === 'orders') {
     const list = await rpc('admin_orders');
@@ -730,10 +725,6 @@ Object.assign(forms, {
   },
   ordermsg: async (f, el) => { await run(db.from('order_messages').insert({ order_id: arg, body: f.body.trim() })); el.reset(); await draw(); },
   additem: async (f, el) => { await run(db.from('items').insert({ name: f.name.trim(), price_iqd: +f.price, hourly: f.hourly === 'on' })); el.reset(); await draw(true); },
-  provapply: async f => {
-    await run(db.from('providers').insert({ kind: f.kind, display_name: f.display_name.trim(), gender: f.gender || null, photo_path: await uploadPhoto(f.photo), ...provFields(f), consult_price_iqd: f.kind === 'pharmacy' && f.consult ? +f.consult : null }));
-    await loadMe(); await go('work');
-  },
   provedit: async f => { await run(db.from('providers').update({ ...provFields(f), ...('consult' in f ? { consult_price_iqd: f.consult ? +f.consult : null } : {}) }).eq('id', me.id)); await loadMe(); await draw(true); toast('انحفظ'); },
   ticket: async (f, el) => { await run(db.from('tickets').insert({ body: f.body.trim() })); el.reset(); await draw(true); toast('وصلت للإدارة'); },
   reply: async f => { await run(db.from('tickets').update({ reply: f.reply.trim() }).eq('id', +f.id)); await draw(true); },
@@ -813,65 +804,103 @@ function sumOrder() {
   if ($('#picked')) $('#picked').textContent = n;
 }
 document.addEventListener('input', e => { if (e.target.matches('[data-filter]')) applyFilter(); sumOrder(); });
-document.addEventListener('change', e => {
-  if (e.target.dataset.change !== 'provkind') return;
-  const nurse = e.target.value === 'nurse', part = $('#nursepart');
-  part.hidden = part.disabled = !nurse; $('[data-form=provapply] [name=photo]').required = nurse;
-});
 </script>
 <script>'use strict';
-// Medical staff send a CV to join, and admins review it. Extends screens, acts and forms from app.js and services.js.
-const JOB = { doctor: 'طبيب/ة', pharmacist: 'صيدلاني/ة', lab: 'كادر مختبر', nurse: 'ممرض/ة', other: 'اختصاص صحي آخر' };
-const APP_STATE = { new: 'وصل الطلب', reviewing: 'قيد المراجعة', accepted: 'مقبول', rejected: 'غير مقبول' };
+// Joining: one request for doctors, nurses, pharmacies and labs. Admins approve or reject it inside the app.
+const JOB = { doctor: 'طبيب', nurse: 'تمريض', pharmacy: 'صيدلية', lab: 'مختبر', pharmacist: 'صيدلاني', other: 'اختصاص صحي آخر' };
+const JOIN = { doctor: 'doctor', nurse: 'nurse', pharmacy: 'shop', lab: 'lab' }; // what can apply, with its icon
+const APP_STATE = { new: 'بانتظار موافقة الإدارة', reviewing: 'قيد المراجعة', accepted: 'تمت الموافقة', rejected: 'مرفوض' };
 const CV_TYPES = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' };
+const isOpen = a => a.status === 'new' || a.status === 'reviewing';
+const notApproved = () => card(`<div class="row"><span>حسابك غير معتمد حالياً.</span>${btn('متابعة طلبي', 'go', 'join')}</div>`);
 
 screens.join = async () => {
-  const list = await run(db.from('applications').select('*').eq('user_id', me.id).order('id', { ascending: false }));
-  const open = list.some(a => a.status === 'new' || a.status === 'reviewing');
-  return `<h2>انضم لفريق مشفاهم</h2><p>للأطباء والصيادلة والممرضين وكادر المختبرات. قدّم سيرتك الذاتية، والإدارة تراجعها وترد عليك هنا.</p>
-    ${list.map(a => card(`<div class="row"><b>${JOB[a.job]}</b><span class="tag">${APP_STATE[a.status]}</span></div><div class="mu">${when(a.created_at)}</div>
-      ${a.reply ? `<p class="pre">رد الإدارة: ${esc(a.reply)}</p>` : ''}${a.status === 'accepted' && !doctor && !provider ? `<p>مبروك! أكمل بياناتك وأسعارك حتى تعتمدك الإدارة وتظهر للمرضى.</p><div class="acts">${btn('إكمال بياناتي', 'go', 'account', 'p')}</div>` : ''}`)).join('')}
-    ${open ? '' : `<form class="card" data-form="join">
-      <label>المهنة<select name="job">${Object.entries(JOB).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
-      <label>الاسم الكامل<input name="full_name" minlength="2" maxlength="120" autocomplete="name" value="${esc(me.full_name)}" required></label>
-      <label>رقم الموبايل<input name="phone" type="tel" minlength="7" maxlength="30" autocomplete="tel" required></label>
-      <label>المدينة<input name="city" minlength="2" maxlength="120" required></label>
-      <label>التخصص الدقيق (اختياري)<input name="specialty" maxlength="120"></label>
-      <label>سنوات الخبرة<input name="years" type="number" min="0" max="70" required></label>
-      <label>نبذة عنك (اختياري)<textarea name="about" rows="3" maxlength="2000"></textarea></label>
-      <label>السيرة الذاتية (PDF أو صورة، لحد 10 ميغابايت)<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" required></label>
-      <p class="mu">تشوف الإدارة فقط معلوماتك وملفك. لا ترفع صورة الهوية أو الجواز.</p><button class="p">إرسال الطلب</button></form>`}`;
+  const list = await run(db.from('applications').select('*').eq('user_id', me.id).order('id', { ascending: false })), last = list[0];
+  const history = list.map(a => card(`<div class="row"><b>${esc(a.display_name || JOB[a.job])}</b><span class="tag">${APP_STATE[a.status]}</span></div><div class="mu">${JOB[a.job]} • ${when(a.created_at)}</div>
+    ${a.reply ? `<p class="pre">رد الإدارة: ${esc(a.reply)}</p>` : ''}${a === last && a.status === 'accepted' ? `<p>${a.job === 'lab' ? 'اختار تحاليلك، وبعدها فعّل استقبال الطلبات.' : a.job === 'doctor' ? 'فعّل «صير متاح» حتى يشوفك المرضى متاح.' : 'أضف خدماتك وأسعارك، وبعدها فعّل استقبال الطلبات.'}</p><div class="acts">${btn('روح لشغلي', 'go', 'work', 'p')}</div>` : ''}`)).join('');
+  const title = '<h2>طلب انضمام</h2>';
+  if (last && isOpen(last)) return title + history + '<p class="mu">يوصلك إشعار أول ما ترد الإدارة.</p>';
+  const can = doctor?.is_verified || provider?.is_verified ? [] : Object.keys(JOIN);
+  if (!can.includes(arg)) return `${title}${history}${can.length ? `<p>${last?.status === 'rejected' ? 'تگدر تعدّل معلوماتك وتقدّم مرة ثانية. اختار نوع الطلب:' : 'اختار نوع الطلب. الإدارة تراجعه، وما تطلع للمرضى إلا بعد الموافقة.'}</p>
+    <div class="tiles">${can.map(k => `<button type="button" class="tile" data-act="joinas" data-val="${k}"><span class="ph">${icon(JOIN[k])}</span><b>${JOB[k]}</b></button>`).join('')}</div>` : ''}`;
+  return joinForm(arg, list.find(a => a.job === arg));
 };
-forms.join = async (f, el) => {
-  const ext = CV_TYPES[f.file.type];
-  if (!ext || f.file.size > 10485760) return toast('الملف لازم يكون PDF أو صورة وأقل من 10 ميغابايت');
-  const path = `${me.id}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-  await run(db.storage.from('cvs').upload(path, f.file, { contentType: f.file.type }));
-  await run(db.from('applications').insert({ job: f.job, full_name: f.full_name.trim(), phone: f.phone.trim(), city: f.city.trim(), specialty: f.specialty.trim(), years: +f.years, about: f.about.trim(), cv_path: path }));
-  el.reset(); await draw(true); scrollTo(0, 0); toast('وصل طلبك للإدارة ✓');
+async function joinForm(kind, before) {
+  const old = kind === 'doctor' ? doctor : provider?.kind === kind ? provider : null, person = kind === 'doctor' || kind === 'nurse';
+  const specs = kind === 'doctor' ? await run(db.from('specialties').select('id,name_ar').eq('active', true).order('id')) : [];
+  const input = (label, name, attrs = '', value = '') => `<label>${label}<input name="${name}" ${attrs} value="${esc(value)}"></label>`;
+  return `${btn('رجوع', 'go', 'join')}<h2>طلب انضمام: ${JOB[kind]}</h2><form class="card" data-form="join">
+    ${input(person ? 'الاسم الظاهر للمرضى' : kind === 'lab' ? 'اسم المختبر' : 'اسم الصيدلية', 'display_name', 'minlength="2" maxlength="120" required', old?.display_name)}
+    ${person ? '' : input('اسم الشخص المسؤول', 'full_name', 'minlength="2" maxlength="120" autocomplete="name" required', before?.full_name || me.full_name)}
+    ${kind === 'doctor' ? `<label>التخصص<select name="specialty_id" required><option value="">اختار التخصص</option>${specs.map(s => `<option value="${s.id}" ${s.id === old?.specialty_id ? 'selected' : ''}>${esc(s.name_ar)}</option>`).join('')}</select></label>
+      ${input('من وين متخرج', 'graduated_from', 'maxlength="200" placeholder="مثال: كلية الطب، جامعة بغداد" required', old?.graduated_from)}` : ''}
+    ${kind === 'nurse' ? `<label>الجنس<select name="gender" required><option value="">اختار</option><option value="female" ${old?.gender === 'female' ? 'selected' : ''}>أنثى</option><option value="male" ${old?.gender === 'male' ? 'selected' : ''}>ذكر</option></select></label>${nurseFields(old)}` : ''}
+    ${person ? input('سنوات الخبرة', 'years', 'type="number" min="0" max="70" required', before?.years) : ''}
+    ${cityField(old?.city_id || me.city_id)}${LOCAL.includes(kind) ? '<p class="mu">تطلع لمرضى نفس المدينة فقط.</p>' : ''}
+    ${kind === 'doctor' ? input('عنوان العيادة (اختياري)', 'clinic_address', 'maxlength="300"', old?.clinic_address) + input('سعر الاستشارة (د.ع)', 'price_iqd', 'type="number" min="1" max="100000000" required', old?.price_iqd ?? 15000)
+      : input(kind === 'nurse' ? 'المنطقة' : 'العنوان', 'area', 'minlength="2" maxlength="200" required', old?.area)}
+    ${kind === 'pharmacy' ? input('سعر سؤال الصيدلاني (اختياري)', 'consult_price_iqd', 'type="number" min="1" max="100000000"', old?.consult_price_iqd) : ''}
+    <label>نبذة تطلع للمرضى (اختياري)<textarea name="bio" rows="2" maxlength="1000">${esc(old?.bio)}</textarea></label>
+    ${old?.photo_path ? `<div class="who">${avatar(old)}<span class="mu">صورتك الحالية. ارفع غيرها إذا تريد.</span></div>` : ''}${photoField(person && !old?.photo_path, person ? 'الصورة الشخصية' : 'الشعار أو صورة المكان (اختياري)')}
+    <p><b>للإدارة فقط</b> <span class="mu">ما تطلع للمرضى</span></p>
+    ${input('رقم الموبايل', 'phone', 'type="tel" minlength="7" maxlength="30" autocomplete="tel" required', before?.phone)}
+    ${input(person ? 'رقم إجازة ممارسة المهنة' : 'رقم إجازة ' + (kind === 'lab' ? 'المختبر' : 'الصيدلية'), 'licence_no', 'minlength="2" maxlength="60" required', before?.licence_no)}
+    <label>${person ? 'السيرة الذاتية' : 'صورة الإجازة (اختياري)'}، PDF أو صورة لحد 10 ميغابايت<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" ${person ? 'required' : ''}></label>
+    <p class="mu">لا ترفع صورة الهوية أو الجواز.</p><button class="p">إرسال الطلب</button></form>`;
+}
+acts.joinas = v => go('join', v);
+forms.join = async f => {
+  let cv_path = null;
+  if (f.file?.size) {
+    const ext = CV_TYPES[f.file.type];
+    if (!ext || f.file.size > 10485760) return toast('الملف لازم يكون PDF أو صورة وأقل من 10 ميغابايت');
+    cv_path = `${me.id}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+  }
+  const photo_path = await uploadPhoto(f.photo);
+  if (cv_path) await run(db.storage.from('cvs').upload(cv_path, f.file, { contentType: f.file.type }));
+  const { file, photo, ...rest } = f;
+  // empty optional fields are left out, so the database keeps them empty
+  const p = Object.fromEntries(Object.entries({ ...rest, photo_path, cv_path }).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]).filter(([, v]) => v !== '' && v !== null));
+  await rpc('submit_join', { p_kind: arg, p });
+  await loadMe(); await go('join'); toast('وصل طلبك للإدارة ✓');
 };
 
 const homeBase = screens.home;
-screens.home = async () => await homeBase() + card(`<div class="row"><span><b>من الكادر الطبي؟</b><br><span class="mu">قدّم سيرتك الذاتية وانضم إلنا</span></span>${btn('قدّم هنا', 'go', 'join')}</div>`);
+screens.home = async () => await homeBase() + (doctor?.is_verified || provider?.is_verified ? '' : card(`<div class="row"><span><b>من الكادر الطبي؟</b><br><span class="mu">طبيب، تمريض، صيدلية أو مختبر</span></span>${btn('قدّم هنا', 'go', 'join')}</div>`));
 
-const adminBase = screens.admin;
-screens.admin = async () => {
-  const on = arg === 'cvs', html = await (on ? cvList() : adminBase());
-  const tab = `<button type="button" data-act="admintab" data-val="cvs" ${on ? 'aria-current="page"' : ''}>طلبات الانضمام</button>`;
-  if (!on) return html.replace('</div>', tab + '</div>'); // first closing tag ends the tab bar
-  return `<div class="tabs">${btn('رجوع للإدارة', 'admintab', 'people')}${tab}</div>${html}`;
-};
-async function cvList() {
-  const list = await run(db.from('applications').select('*').order('id', { ascending: false }).limit(100));
-  const links = list.length ? await run(db.storage.from('cvs').createSignedUrls(list.map(a => a.cv_path), 3600)) : [];
+// ---------- admin ----------
+async function requests() {
+  const [list, docs, provs, ready] = await Promise.all([
+    run(db.from('applications').select('*').order('id', { ascending: false }).limit(100)),
+    run(db.from('doctors').select('*,specialties(name_ar)')), run(db.from('providers').select('*')),
+    run(db.from('prepared_labs').select('id,display_name').is('used_by', null))
+  ]);
+  const paths = list.map(a => a.cv_path).filter(Boolean), links = paths.length ? await run(db.storage.from('cvs').createSignedUrls(paths, 3600)) : [];
   const url = Object.fromEntries(links.map(l => [l.path, l.signedUrl]));
-  return `<h2>طلبات الانضمام</h2>${list.map(a => card(`<div class="row"><h3>${esc(a.full_name)}</h3><span class="tag">${APP_STATE[a.status]}</span></div>
-    <div class="mu">${JOB[a.job]}${a.specialty ? ' • ' + esc(a.specialty) : ''} • خبرة ${a.years} سنة • ${esc(a.city)}</div><div class="mu">الموبايل: <bdi>${esc(a.phone)}</bdi> • ${when(a.created_at)}</div>
-    ${a.about ? `<p class="pre">${esc(a.about)}</p>` : ''}${url[a.cv_path] ? `<p><a href="${esc(url[a.cv_path])}" target="_blank" rel="noopener">فتح السيرة الذاتية</a></p>` : empty('تعذر فتح الملف.')}
-    <form data-form="review"><input type="hidden" name="id" value="${a.id}"><label>الحالة<select name="status">${Object.entries(APP_STATE).map(([k, t]) => `<option value="${k}" ${k === a.status ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-    <label>رد للمتقدم (اختياري)<input name="reply" maxlength="2000" value="${esc(a.reply)}"></label><button>حفظ</button></form>`)).join('') || empty('ماكو طلبات انضمام بعد.')}`;
+  const about = a => {
+    const p = (a.job === 'doctor' ? docs : provs).find(x => x.id === a.user_id);
+    return `${p ? (a.job === 'doctor' ? doctorHead(p) + `<div class="mu">${esc(cityName(p.city_id))} • ${iqd(p.price_iqd)}</div>` : providerHead(p)) + (p.bio ? `<p class="pre">${esc(p.bio)}</p>` : '') : ''}
+      <p><b>${JOB[a.job]}</b> <span class="mu">${when(a.created_at)}</span></p><div class="mu">مقدم الطلب: ${esc(a.full_name)} • الموبايل: <bdi>${esc(a.phone)}</bdi></div>
+      <div class="mu">${a.years === null ? '' : `خبرة ${a.years} سنة • `}رقم الإجازة: ${a.licence_no ? `<bdi>${esc(a.licence_no)}</bdi>` : 'ما انكتب'}</div>
+      ${url[a.cv_path] ? `<p><a href="${esc(url[a.cv_path])}" target="_blank" rel="noopener">${['doctor', 'nurse'].includes(a.job) ? 'فتح السيرة الذاتية' : 'فتح الإجازة'}</a></p>` : ''}`;
+  };
+  const wait = list.filter(isOpen), done = list.filter(a => !isOpen(a));
+  return `<h2>طلبات تنتظر قرارك (${wait.length})</h2>${wait.map(a => card(`${about(a)}
+    ${a.job === 'lab' && ready.length ? `<label>صفحة جاهزة لهذا المختبر (اختياري)<select id="ready${a.id}"><option value="">بدون</option>${ready.map(r => `<option value="${r.id}">${esc(r.display_name)}</option>`).join('')}</select></label>` : ''}
+    <label>رسالة للمتقدم (اكتب السبب إذا ترفض)<input id="reply${a.id}" maxlength="2000"></label>
+    <div class="acts">${btn('موافقة', 'joinyes', a.id, 'p')}${btn('رفض', 'joinno', a.id, 'd')}</div>`)).join('') || empty('ماكو طلبات جديدة.')}
+    ${done.length ? `<h2>طلبات سابقة</h2>${done.map(a => card(`<div class="row"><span><b>${esc(a.display_name || a.full_name)}</b><br><span class="mu">${JOB[a.job]} • ${when(a.created_at)}</span></span><span class="tag">${APP_STATE[a.status]}</span></div>${a.reply ? `<p class="pre">${esc(a.reply)}</p>` : ''}`)).join('')}` : ''}`;
 }
-forms.review = async f => { await run(db.from('applications').update({ status: f.status, reply: f.reply.trim() }).eq('id', +f.id)); await draw(true); toast('انحفظ'); };
+acts.joinyes = async v => {
+  await rpc('review_join', { p_id: +v, p_accept: true, p_reply: $('#reply' + v).value, p_prepared: +$('#ready' + v)?.value || null });
+  await draw(true); toast('تمت الموافقة ✓');
+};
+acts.joinno = async v => {
+  const reply = $('#reply' + v).value.trim();
+  if (!reply) { $('#reply' + v).focus(); return toast('اكتب سبب الرفض حتى يعرف المتقدم'); }
+  if (!confirm('ترفض هذا الطلب؟')) return;
+  await rpc('review_join', { p_id: +v, p_accept: false, p_reply: reply }); await draw(true); toast('انرفض الطلب');
+};
 </script>
 <script>'use strict';
 // Notifications, audio and video calls, password reset and the access log. Loaded last.
